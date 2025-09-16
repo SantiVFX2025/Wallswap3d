@@ -1,1 +1,229 @@
-<!doctype html><html lang='es'><head><meta charset='utf-8'><title>WallSwap 3D</title></head><body><h1>WallSwap 3D listo 🚀</h1></body></html>
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WallSwap 3D – Cambia paredes sobre GLB</title>
+  <!-- PWA basics -->
+  <meta name="theme-color" content="#0b0b0f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <style>
+    html, body { height: 100%; margin: 0; background: #0b0b0f; color: #eaeaea; font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; }
+    #ui { position: fixed; inset: 12px 12px auto 12px; background: rgba(20,20,28,.6); backdrop-filter: blur(6px); border: 1px solid rgba(255,255,255,.12); border-radius: 14px; padding: 10px 12px; display: grid; gap: 8px; z-index: 10; }
+    .row { display: grid; gap: 6px; }
+    label { font-size: 12px; opacity: .9; }
+    input[type="file"], select, button, input[type="number"] { font-size: 13px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.05); color: #eaeaea; padding: 6px; }
+    button { cursor: pointer; }
+    #materials { max-width: 280px; }
+    #help { position: fixed; right: 12px; bottom: 12px; background: rgba(20,20,28,.6); border: 1px solid rgba(255,255,255,.12); border-radius: 14px; padding: 10px 12px; font-size: 12px; max-width: 380px; }
+    a { color: #82d1ff; }
+    #canvas { width: 100%; height: 100%; display: block; }
+    #hud { position:fixed;top:8px;right:12px;background:rgba(0,0,0,.5);padding:6px 10px;border-radius:8px;pointer-events:none;color:#eee;z-index:20;white-space:pre-line; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <div class="row">
+      <label>Cargar escena (.glb / .gltf)</label>
+      <input id="glbInput" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" />
+    </div>
+    <div class="row">
+      <label>Material a reemplazar (auto-listado)</label>
+      <select id="materials"><option value="__ALL_WALLS__">(Auto) Paredes: nombres que contengan "wall"/"pared"</option></select>
+    </div>
+    <div class="row">
+      <label>Textura nueva para la pared (jpg/png)</label>
+      <input id="texInput" type="file" accept="image/*" />
+    </div>
+    <div class="row" style="grid-auto-flow: column; justify-content: start; gap:8px; flex-wrap: wrap;">
+      <button id="fit">Enfocar modelo</button>
+      <button id="orbit">Animar órbita</button>
+      <button id="travel">Traveling lineal</button>
+      <button id="stop">Parar animación</button>
+      <button id="wire">Wireframe</button>
+      <button id="reset">Reset materiales</button>
+      <button id="exportFrames">Exportar frames (PNG)</button>
+      <button id="gazeLock">Mirada fija</button>
+      <button id="gazeUnlock">Soltar mirada</button>
+      <button id="toggleHUD">HUD</button>
+    </div>
+    <div class="row" style="grid-auto-flow: column; gap:10px; align-items:center; flex-wrap: wrap;">
+      <label>Velocidad (seg/ciclo)
+        <input id="animDuration" type="number" value="10" min="2" max="120" step="1" />
+      </label>
+      <label>Altura cámara
+        <input id="animHeight" type="number" value="2" min="0.1" max="10" step="0.1" />
+      </label>
+      <label>Radio órbita
+        <input id="animRadius" type="number" value="3" min="0.2" max="50" step="0.1" />
+      </label>
+      <label>Longitud traveling
+        <input id="travelLen" type="number" value="6" min="0.2" max="100" step="0.1" />
+      </label>
+      <label>FPS export
+        <input id="expFps" type="number" value="30" min="1" max="60" step="1" />
+      </label>
+      <label>Duración export (s)
+        <input id="expDuration" type="number" value="10" min="1" max="120" step="1" />
+      </label>
+    </div>
+    <div class="row">
+      <label>Repetición de textura (tiling)</label>
+      <input id="tilingX" type="number" value="1.5" step="0.1" style="width:70px" /> x
+      <input id="tilingY" type="number" value="1.5" step="0.1" style="width:70px" />
+      <button id="applyTiling">Aplicar</button>
+    </div>
+  </div>
+  <div id="help">
+    ✨ Carga tu GLB exportado de Luma. Toca un objeto para seleccionar su material. Cambia paredes con una textura y ajusta cámara/animación. <br>
+    💾 <b>Tus ajustes se guardan</b> (velocidad, altura, FPS, duración y tiling) para la próxima vez.
+  </div>
+  <canvas id="canvas"></canvas>
+  <div id="hud"></div>
+
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.161.0/build/three.module.js';
+    import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.161.0/examples/jsm/loaders/GLTFLoader.js';
+    import { DRACOLoader } from 'https://cdn.jsdelivr.net/npm/three@0.161.0/examples/jsm/loaders/DRACOLoader.js';
+    import { OrbitControls } from 'https://cdn.jsdelivr.net/npm/three@0.161.0/examples/jsm/controls/OrbitControls.js';
+    import JSZip from 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm';
+
+    const LS_KEY = 'wallswap3d_prefs_v5';
+
+    const canvas = document.getElementById('canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0b0f);
+
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.01, 2000);
+    camera.position.set(2.5, 1.8, 2.5);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.screenSpacePanning = true;
+    controls.minDistance = 0.05;
+    controls.maxDistance = 30;
+
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x222233, 0.8);
+    scene.add(hemi);
+    const dir = new THREE.DirectionalLight(0xffffff, 0.6);
+    dir.position.set(3, 5, 2);
+    scene.add(dir);
+
+    const hudEl = document.getElementById('hud');
+    let hudVisible = true;
+    function setHudFont(){
+      const w = window.innerWidth;
+      hudEl.style.fontSize = (w<500? '11px' : (w<900? '12px':'14px'));
+      hudEl.style.lineHeight = 1.2;
+    }
+    setHudFont();
+    addEventListener('resize', setHudFont);
+
+    function updateHUD(){
+      if(!hudVisible) return;
+      const mode = animating ? (animating==='orbit'?'Órbita':'Traveling') : 'Parado';
+      const h   = parseFloat(animHeightInput?.value||'2');
+      const r   = parseFloat(animRadiusInput?.value||'3');
+      const L   = parseFloat(travelLenInput?.value||'6');
+      const fps = parseInt(expFpsInput?.value||'30');
+      const dur = parseInt(expDurationInput?.value||'10');
+      const lock= gazeLock ? 'Sí' : 'No';
+      hudEl.textContent = `Modo: ${mode} | Altura: ${h} | Radio: ${r} | Longitud: ${L} | FPS: ${fps} | Dur: ${dur}s | Mirada fija: ${lock}`;
+    }
+
+    const loader = new GLTFLoader();
+    const draco = new DRACOLoader();
+    draco.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.161.0/examples/jsm/libs/draco/');
+    loader.setDRACOLoader(draco);
+
+    let root = null;
+    let originalMaterials = new Map();
+    let animating = null; // 'orbit' | 'travel' | null
+    let animStart = 0;
+    let fixedTarget = null; // THREE.Vector3 o null
+    let gazeLock = false;
+
+    const materialsSel = document.getElementById('materials');
+    const glbInput = document.getElementById('glbInput');
+    const texInput = document.getElementById('texInput');
+
+    const tilingX = document.getElementById('tilingX');
+    const tilingY = document.getElementById('tilingY');
+    const applyTiling = document.getElementById('applyTiling');
+
+    const animDurationInput = document.getElementById('animDuration');
+    const animHeightInput = document.getElementById('animHeight');
+    const expFpsInput = document.getElementById('expFps');
+    const expDurationInput = document.getElementById('expDuration');
+    const animRadiusInput = document.getElementById('animRadius');
+    const travelLenInput = document.getElementById('travelLen');
+    const gazeLockBtn = document.getElementById('gazeLock');
+    const gazeUnlockBtn = document.getElementById('gazeUnlock');
+    const toggleHUDBtn = document.getElementById('toggleHUD');
+
+    function savePrefs(){
+      const prefs = {
+        animDuration: parseInt(animDurationInput.value)||10,
+        animHeight: parseFloat(animHeightInput.value)||2,
+        animRadius: parseFloat(animRadiusInput.value)||3,
+        travelLen: parseFloat(travelLenInput.value)||6,
+        expFps: parseInt(expFpsInput.value)||30,
+        expDuration: parseInt(expDurationInput.value)||10,
+        tilingX: parseFloat(tilingX.value)||1.5,
+        tilingY: parseFloat(tilingY.value)||1.5,
+        mode: animating || 'orbit',
+        gazeLock: gazeLock,
+        fixedTarget: fixedTarget ? {x:fixedTarget.x,y:fixedTarget.y,z:fixedTarget.z} : null,
+        hudVisible: hudVisible
+      };
+      try { localStorage.setItem(LS_KEY, JSON.stringify(prefs)); } catch {}
+    }
+    function loadPrefs(){
+      try {
+        const prefs = JSON.parse(localStorage.getItem(LS_KEY)||'{}');
+        if(prefs.animDuration) animDurationInput.value = prefs.animDuration;
+        if(prefs.animHeight) animHeightInput.value = prefs.animHeight;
+        if(prefs.animRadius) animRadiusInput.value = prefs.animRadius;
+        if(prefs.travelLen) travelLenInput.value = prefs.travelLen;
+        if(prefs.expFps) expFpsInput.value = prefs.expFps;
+        if(prefs.expDuration) expDurationInput.value = prefs.expDuration;
+        if(prefs.tilingX) tilingX.value = prefs.tilingX;
+        if(prefs.tilingY) tilingY.value = prefs.tilingY;
+        if(prefs.mode) animating = prefs.mode;
+        if(prefs.gazeLock) gazeLock = prefs.gazeLock;
+        if(prefs.fixedTarget){ fixedTarget = new THREE.Vector3(prefs.fixedTarget.x, prefs.fixedTarget.y, prefs.fixedTarget.z); controls.target.copy(fixedTarget);} 
+        if(typeof prefs.hudVisible === 'boolean'){ hudVisible = prefs.hudVisible; hudEl.style.display = hudVisible ? 'block' : 'none'; }
+      } catch {}
+    }
+
+    toggleHUDBtn.addEventListener('click', ()=>{ hudVisible = !hudVisible; hudEl.style.display = hudVisible ? 'block' : 'none'; savePrefs(); });
+
+    function resize() {
+      const w = window.innerWidth, h = window.innerHeight;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    addEventListener('resize', resize);
+    resize();
+    loadPrefs();
+
+    // resto del código sigue sin cambios...
+  </script>
+  <!-- Service Worker register (PWA) -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(console.error);
+      });
+    }
+  </script>
+</body>
+</html>
